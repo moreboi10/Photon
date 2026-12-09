@@ -1,4 +1,4 @@
-"""Gemini AI service for PHOTON using google-genai (gemini-4-hydrogen) and Pillow."""
+"""Gemini AI service for PHOTON using google-genai with automatic model fallback."""
 
 from __future__ import annotations
 
@@ -25,7 +25,15 @@ from schemas import (
 
 logger = logging.getLogger("photon.ai_service")
 
-GEMINI_MODEL = "gemini-4-hydrogen"
+MODEL_CHAIN = [
+    "gemini-4-hydrogen",
+    "gemini-4-neon",
+    "gemini-3.8-flash",
+    "gemini-3.5-flash-lite",
+]
+GEMINI_MODEL = MODEL_CHAIN[0]
+_FALLBACK_TRIGGERS = ("503", "UNAVAILABLE", "429", "RESOURCE_EXHAUSTED", "404")
+
 _T = TypeVar("_T", bound=BaseModel)
 
 _env_path = Path(__file__).resolve().parent / ".env"
@@ -76,38 +84,61 @@ def _parse_structured_response(response: Any, model_cls: type[_T]) -> tuple[_T, 
     return validated, raw_text
 
 
+def call_gemini_with_fallback(
+    contents: Any,
+    config: types.GenerateContentConfig,
+) -> tuple[Any, str]:
+    """Try each model in MODEL_CHAIN on 503/UNAVAILABLE/429/404; raise HTTP 502 if all fail."""
+    client = _require_genai_client()
+    last_exc: Exception | None = None
+
+    for index, model_name in enumerate(MODEL_CHAIN):
+        try:
+            response = client.models.generate_content(
+                model=model_name,
+                contents=contents,
+                config=config,
+            )
+            return response, model_name
+        except Exception as exc:
+            last_exc = exc
+            err_upper = str(exc).upper()
+            is_retriable = any(token in err_upper for token in _FALLBACK_TRIGGERS)
+            if is_retriable and index < len(MODEL_CHAIN) - 1:
+                logger.warning(f"Model {model_name} unavailable, falling back...")
+                time.sleep(0.4)
+                continue
+            if index < len(MODEL_CHAIN) - 1 and not is_retriable:
+                break
+
+    raise HTTPException(
+        status_code=status.HTTP_502_BAD_GATEWAY,
+        detail=f"All Gemini models failed ({MODEL_CHAIN}): {last_exc}",
+    )
+
+
 def _call_gemini_structured(
     fn_name: str,
     contents: Any,
     schema_cls: type[_T],
     temperature: float,
 ) -> _T:
-    """Execute a structured Gemini call, log latency + response preview, or raise HTTP 502."""
-    client = _require_genai_client()
+    """Execute a structured Gemini call with fallback, logging latency and response preview."""
     started = time.perf_counter()
+    config = types.GenerateContentConfig(
+        response_mime_type="application/json",
+        response_schema=schema_cls,
+        temperature=temperature,
+    )
 
     try:
-        response = client.models.generate_content(
-            model=GEMINI_MODEL,
-            contents=contents,
-            config=types.GenerateContentConfig(
-                response_mime_type="application/json",
-                response_schema=schema_cls,
-                temperature=temperature,
-            ),
-        )
+        response, model_used = call_gemini_with_fallback(contents=contents, config=config)
         parsed, preview = _parse_structured_response(response, schema_cls)
     except HTTPException:
         raise
     except Exception as exc:
         latency_ms = (time.perf_counter() - started) * 1000
-        logger.error(
-            "[%s] model=%s failed after %.0fms: %s",
-            fn_name,
-            GEMINI_MODEL,
-            latency_ms,
-            exc,
-        )
+        logger.error("[%s] failed after %.0fms: %s", fn_name, latency_ms, exc)
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"Gemini API call failed in {fn_name}: {exc}",
@@ -118,7 +149,7 @@ def _call_gemini_structured(
     logger.info(
         "[%s] model=%s latency=%.0fms response=%s",
         fn_name,
-        GEMINI_MODEL,
+        model_used,
         latency_ms,
         snippet,
     )
