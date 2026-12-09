@@ -53,7 +53,23 @@ app = FastAPI(title="PHOTON API", version="0.1.0")
 @app.middleware("http")
 async def request_logger_middleware(request: Request, call_next: Any) -> Any:
     started = time.perf_counter()
-    response = await call_next(request)
+    try:
+        response = await call_next(request)
+    except Exception as exc:
+        duration_ms = (time.perf_counter() - started) * 1000
+        logger.error(
+            "%s %s -> 500 (%.1fms): %s",
+            request.method,
+            request.url.path,
+            duration_ms,
+            exc,
+        )
+        traceback.print_exc()
+        return JSONResponse(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            content={"detail": str(exc)},
+        )
+
     duration_ms = (time.perf_counter() - started) * 1000
     logger.info(
         "%s %s -> %d (%.1fms)",
@@ -63,6 +79,15 @@ async def request_logger_middleware(request: Request, call_next: Any) -> Any:
         duration_ms,
     )
     return response
+
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
 @app.exception_handler(RequestValidationError)
@@ -94,14 +119,6 @@ def _normalize_uuid(value: str | None) -> str | None:
         return str(uuid.UUID(value.strip()))
     except (ValueError, AttributeError):
         return None
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
 
 
 def _init_supabase() -> Client | None:
@@ -292,30 +309,40 @@ def get_received_cards(
     client = _require_supabase()
     user_id = current_user["id"]
 
-    shared_resp = (
-        client.table("shared_cards")
-        .select("id, sender_id, message, created_at, picture_cards(*)")
-        .eq("recipient_id", user_id)
-        .order("created_at", desc=True)
-        .execute()
-    )
-    rows = [r for r in (shared_resp.data or []) if r.get("picture_cards")]
+    try:
+        shared_resp = (
+            client.table("shared_cards")
+            .select("id, sender_id, message, created_at, picture_cards(*)")
+            .eq("recipient_id", user_id)
+            .order("created_at", desc=True)
+            .execute()
+        )
+        rows = [r for r in (shared_resp.data or []) if r.get("picture_cards")]
+    except Exception:
+        logger.exception("Failed to query shared_cards in /cards/received for user %s", user_id)
+        traceback.print_exc()
+        return []
+
     if not rows:
         return []
 
     sender_ids = list({r["sender_id"] for r in rows if r.get("sender_id")})
     sender_names: dict[str, str] = {}
     if sender_ids:
-        prof_resp = (
-            client.table("profiles")
-            .select("id, full_name, email")
-            .in_("id", sender_ids)
-            .execute()
-        )
-        for prof in prof_resp.data or []:
-            sender_names[prof["id"]] = (
-                prof.get("full_name") or prof.get("email") or "PHOTON Friend"
+        try:
+            prof_resp = (
+                client.table("profiles")
+                .select("id, full_name, email")
+                .in_("id", sender_ids)
+                .execute()
             )
+            for prof in prof_resp.data or []:
+                sender_names[prof["id"]] = (
+                    prof.get("full_name") or prof.get("email") or "PHOTON Friend"
+                )
+        except Exception:
+            logger.exception("Failed to resolve sender profiles in /cards/received")
+            traceback.print_exc()
 
     return [
         {
@@ -328,6 +355,61 @@ def get_received_cards(
         }
         for row in rows
     ]
+
+
+def _normalize_phone_last10(phone: str | None) -> str | None:
+    """Strip non-digits and return the last 10 digits for contact matching."""
+    if not phone:
+        return None
+    digits = re.sub(r"\D", "", phone)
+    if len(digits) < 10:
+        return None
+    return digits[-10:]
+
+
+@app.post("/contacts/match", response_model=list[MatchedContact])
+def match_contacts(
+    payload: ContactMatchRequest,
+    current_user: dict[str, Any] = Depends(get_current_user),
+) -> list[dict[str, Any]]:
+    """Match device contact emails and last-10-digit phone numbers against profiles."""
+    client = _require_supabase()
+    target_emails = {
+        email.strip().lower()
+        for email in payload.emails
+        if email and email.strip()
+    }
+    target_phones = {
+        norm
+        for p in payload.phones
+        if (norm := _normalize_phone_last10(p)) is not None
+    }
+
+    if not target_emails and not target_phones:
+        return []
+
+    try:
+        prof_resp = (
+            client.table("profiles")
+            .select("id, full_name, email, phone, avatar_url")
+            .neq("id", current_user["id"])
+            .execute()
+        )
+    except Exception:
+        logger.exception("Failed to query profiles in /contacts/match")
+        traceback.print_exc()
+        return []
+
+    matched: list[dict[str, Any]] = []
+    for profile in prof_resp.data or []:
+        prof_email = (profile.get("email") or "").strip().lower()
+        prof_phone = _normalize_phone_last10(profile.get("phone"))
+        if (prof_email and prof_email in target_emails) or (
+            prof_phone and prof_phone in target_phones
+        ):
+            matched.append(profile)
+
+    return matched
 
 
 @app.get("/cards/{card_id}", response_model=PictureCardResponse)
@@ -427,56 +509,6 @@ def delete_card(
 
     client.table("picture_cards").delete().eq("id", card_id).execute()
     return DeleteCardResponse(deleted=True, id=card_id)
-
-
-def _normalize_phone_last10(phone: str | None) -> str | None:
-    """Strip non-digits and return the last 10 digits for contact matching."""
-    if not phone:
-        return None
-    digits = re.sub(r"\D", "", phone)
-    if len(digits) < 10:
-        return None
-    return digits[-10:]
-
-
-@app.post("/contacts/match", response_model=list[MatchedContact])
-def match_contacts(
-    payload: ContactMatchRequest,
-    current_user: dict[str, Any] = Depends(get_current_user),
-) -> list[dict[str, Any]]:
-    """Match device contact emails and last-10-digit phone numbers against profiles."""
-    client = _require_supabase()
-    target_emails = {
-        email.strip().lower()
-        for email in payload.emails
-        if email and email.strip()
-    }
-    target_phones = {
-        norm
-        for p in payload.phones
-        if (norm := _normalize_phone_last10(p)) is not None
-    }
-
-    if not target_emails and not target_phones:
-        return []
-
-    prof_resp = (
-        client.table("profiles")
-        .select("id, full_name, email, phone, avatar_url")
-        .neq("id", current_user["id"])
-        .execute()
-    )
-
-    matched: list[dict[str, Any]] = []
-    for profile in prof_resp.data or []:
-        prof_email = (profile.get("email") or "").strip().lower()
-        prof_phone = _normalize_phone_last10(profile.get("phone"))
-        if (prof_email and prof_email in target_emails) or (
-            prof_phone and prof_phone in target_phones
-        ):
-            matched.append(profile)
-
-    return matched
 
 
 @app.post("/cards/{card_id}/send", response_model=SendCardResponse)
@@ -605,46 +637,63 @@ def save_card(
 
 
 def _fetch_user_collection(client: Client, user_id: str) -> CollectionResponse:
-    saved_resp = (
-        client.table("saved_cards")
-        .select("card_id, picture_cards(*)")
-        .eq("user_id", user_id)
-        .order("created_at", desc=True)
-        .execute()
-    )
-    saved_cards = [
-        _hydrate_card(client, row["picture_cards"])
-        for row in (saved_resp.data or [])
-        if row.get("picture_cards")
-    ]
+    saved_cards: list[dict[str, Any]] = []
+    try:
+        saved_resp = (
+            client.table("saved_cards")
+            .select("card_id, picture_cards(*)")
+            .eq("user_id", user_id)
+            .order("created_at", desc=True)
+            .execute()
+        )
+        saved_cards = [
+            _hydrate_card(client, row["picture_cards"])
+            for row in (saved_resp.data or [])
+            if row.get("picture_cards")
+        ]
+    except Exception:
+        logger.exception("Failed to query saved_cards in /collection for user %s", user_id)
+        traceback.print_exc()
 
-    created_resp = (
-        client.table("picture_cards")
-        .select("*")
-        .eq("owner_id", user_id)
-        .order("created_at", desc=True)
-        .execute()
-    )
-    created_cards = [_hydrate_card(client, card) for card in (created_resp.data or [])]
+    created_cards: list[dict[str, Any]] = []
+    try:
+        created_resp = (
+            client.table("picture_cards")
+            .select("*")
+            .eq("owner_id", user_id)
+            .order("created_at", desc=True)
+            .execute()
+        )
+        created_cards = [
+            _hydrate_card(client, card) for card in (created_resp.data or [])
+        ]
+    except Exception:
+        logger.exception("Failed to query picture_cards in /collection for user %s", user_id)
+        traceback.print_exc()
 
-    shared_resp = (
-        client.table("shared_cards")
-        .select("id, sender_id, message, created_at, picture_cards(*)")
-        .eq("recipient_id", user_id)
-        .order("created_at", desc=True)
-        .execute()
-    )
-    shared_cards = [
-        {
-            "share_id": row["id"],
-            "sender_id": row["sender_id"],
-            "message": row.get("message"),
-            "shared_at": row.get("created_at"),
-            "card": _hydrate_card(client, row["picture_cards"]),
-        }
-        for row in (shared_resp.data or [])
-        if row.get("picture_cards")
-    ]
+    shared_cards: list[dict[str, Any]] = []
+    try:
+        shared_resp = (
+            client.table("shared_cards")
+            .select("id, sender_id, message, created_at, picture_cards(*)")
+            .eq("recipient_id", user_id)
+            .order("created_at", desc=True)
+            .execute()
+        )
+        shared_cards = [
+            {
+                "share_id": row["id"],
+                "sender_id": row["sender_id"],
+                "message": row.get("message"),
+                "shared_at": row.get("created_at"),
+                "card": _hydrate_card(client, row["picture_cards"]),
+            }
+            for row in (shared_resp.data or [])
+            if row.get("picture_cards")
+        ]
+    except Exception:
+        logger.exception("Failed to query shared_cards in /collection for user %s", user_id)
+        traceback.print_exc()
 
     return CollectionResponse(
         user_id=user_id,

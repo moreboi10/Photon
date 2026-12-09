@@ -90,17 +90,38 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
     // proceed without auth header
   }
 
-  const response = await fetch(url, {
-    ...init,
-    headers: {
-      Accept: 'application/json',
-      ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
-      ...authHeader,
-      ...(init?.headers ?? {}),
-    },
-  });
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 45000);
+
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      ...init,
+      signal: init?.signal ?? controller.signal,
+      headers: {
+        Accept: 'application/json',
+        ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
+        ...authHeader,
+        ...(init?.headers ?? {}),
+      },
+    });
+  } catch (err) {
+    const isAbort = err instanceof Error && err.name === 'AbortError';
+    throw new Error(
+      isAbort
+        ? 'The PHOTON server is waking up (Render free-tier cold start). Please wait a few seconds and try again.'
+        : `Unable to reach PHOTON server (${API_BASE_URL}). If hosted on Render free tier, it may be waking up—please retry in a few seconds.`,
+    );
+  } finally {
+    clearTimeout(timeoutId);
+  }
 
   if (!response.ok) {
+    if (response.status === 503 || response.status === 504) {
+      throw new Error(
+        'The PHOTON server is waking up (Render cold start). Please retry in a few seconds.',
+      );
+    }
     let detail = `Request failed (${response.status})`;
     try {
       const errBody = await response.json();
