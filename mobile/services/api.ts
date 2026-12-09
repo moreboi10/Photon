@@ -1,0 +1,277 @@
+import { File, Paths } from 'expo-file-system';
+import { Platform } from 'react-native';
+
+import { supabase } from '@/services/supabase';
+import type {
+  AnalysePhotoAPIResponse,
+  CollectionResponse,
+  LiveGuidanceResponse,
+  MatchedContact,
+  PictureCard,
+  PictureCardCreatePayload,
+  RefinedPhotoResponse,
+  SaveCardResponse,
+  SharedCardItem,
+} from '@/types/pictureCard';
+
+const RAW_API_URL = process.env.EXPO_PUBLIC_API_URL || 'http://localhost:8000';
+export const API_BASE_URL = RAW_API_URL.replace(/\/+$/, '');
+
+const DEVICE_ID_FILENAME = 'photon-device-id.txt';
+let cachedUserId: string | null = null;
+
+function generateUuidV4(): string {
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (char) => {
+    const rand = Math.floor(Math.random() * 16);
+    const value = char === 'x' ? rand : (rand & 0x3) | 0x8;
+    return value.toString(16);
+  });
+}
+
+/**
+ * Returns a persistent device-scoped UUID for MVP user tracking without auth.
+ */
+export async function getDeviceUserId(): Promise<string> {
+  if (cachedUserId) {
+    return cachedUserId;
+  }
+
+  if (Platform.OS === 'web') {
+    try {
+      const existing = window.localStorage.getItem(DEVICE_ID_FILENAME);
+      if (existing && existing.trim()) {
+        cachedUserId = existing.trim();
+        return cachedUserId;
+      }
+      const created = generateUuidV4();
+      window.localStorage.setItem(DEVICE_ID_FILENAME, created);
+      cachedUserId = created;
+      return created;
+    } catch {
+      cachedUserId = generateUuidV4();
+      return cachedUserId;
+    }
+  }
+
+  try {
+    const idFile = new File(Paths.document, DEVICE_ID_FILENAME);
+    if (idFile.exists) {
+      const content = (await idFile.text()).trim();
+      if (content) {
+        cachedUserId = content;
+        return cachedUserId;
+      }
+    }
+    const created = generateUuidV4();
+    idFile.create({ intermediates: true, overwrite: true });
+    idFile.write(created);
+    cachedUserId = created;
+    return created;
+  } catch {
+    cachedUserId = generateUuidV4();
+    return cachedUserId;
+  }
+}
+
+async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
+  const url = `${API_BASE_URL}${path}`;
+  const isFormData =
+    typeof FormData !== 'undefined' && init?.body instanceof FormData;
+
+  let authHeader: Record<string, string> = {};
+  try {
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+    if (session?.access_token) {
+      authHeader = { Authorization: `Bearer ${session.access_token}` };
+    }
+  } catch {
+    // proceed without auth header
+  }
+
+  const response = await fetch(url, {
+    ...init,
+    headers: {
+      Accept: 'application/json',
+      ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
+      ...authHeader,
+      ...(init?.headers ?? {}),
+    },
+  });
+
+  if (!response.ok) {
+    let detail = `Request failed (${response.status})`;
+    try {
+      const errBody = await response.json();
+      if (typeof errBody?.detail === 'string') {
+        detail = errBody.detail;
+      } else if (Array.isArray(errBody?.detail)) {
+        detail = errBody.detail
+          .map((item: { msg?: string; loc?: unknown[] }) =>
+            item?.msg ? `${(item.loc ?? []).join('.')}: ${item.msg}` : JSON.stringify(item),
+          )
+          .join('; ');
+      }
+    } catch {
+      // keep status message
+    }
+    throw new Error(detail);
+  }
+
+  return (await response.json()) as T;
+}
+
+export async function fetchCards(params?: {
+  category?: string;
+  featured?: boolean;
+  limit?: number;
+}): Promise<PictureCard[]> {
+  const query = new URLSearchParams();
+  if (params?.category && params.category !== 'All') {
+    query.set('category', params.category);
+  }
+  if (params?.featured !== undefined) {
+    query.set('featured', String(params.featured));
+  }
+  if (params?.limit !== undefined) {
+    query.set('limit', String(params.limit));
+  }
+  const qs = query.toString();
+  return apiFetch<PictureCard[]>(`/cards${qs ? `?${qs}` : ''}`);
+}
+
+export async function fetchCardById(cardId: string): Promise<PictureCard> {
+  return apiFetch<PictureCard>(`/cards/${encodeURIComponent(cardId)}`);
+}
+
+export async function createCard(payload: PictureCardCreatePayload): Promise<PictureCard> {
+  return apiFetch<PictureCard>('/cards', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteCard(cardId: string): Promise<{ deleted: boolean; id: string }> {
+  return apiFetch<{ deleted: boolean; id: string }>(
+    `/cards/${encodeURIComponent(cardId)}`,
+    { method: 'DELETE' },
+  );
+}
+
+export async function sendCardToUser(params: {
+  cardId: string;
+  recipientId?: string;
+  recipientEmail?: string;
+  recipientPhone?: string;
+  message?: string;
+}): Promise<{ id: string; sender_id: string; recipient_id: string; card_id: string }> {
+  return apiFetch('/cards/send', {
+    method: 'POST',
+    body: JSON.stringify({
+      card_id: params.cardId,
+      recipient_id: params.recipientId,
+      recipient_email: params.recipientEmail,
+      recipient_phone: params.recipientPhone,
+      message: params.message,
+    }),
+  });
+}
+
+export async function saveCardToCollection(
+  cardId: string,
+): Promise<SaveCardResponse> {
+  return apiFetch<SaveCardResponse>(`/cards/${encodeURIComponent(cardId)}/save`, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+}
+
+export async function fetchCollection(): Promise<CollectionResponse> {
+  return apiFetch<CollectionResponse>('/collection');
+}
+
+export async function fetchReceivedCards(): Promise<SharedCardItem[]> {
+  return apiFetch<SharedCardItem[]>('/cards/received');
+}
+
+export async function matchContacts(
+  emails: string[],
+  phones: string[],
+): Promise<MatchedContact[]> {
+  return apiFetch<MatchedContact[]>('/contacts/match', {
+    method: 'POST',
+    body: JSON.stringify({ emails, phones }),
+  });
+}
+
+export async function sendCardById(
+  cardId: string,
+  recipientId: string,
+  message?: string,
+): Promise<{ id: string; sender_id: string; recipient_id: string; card_id: string }> {
+  return apiFetch(`/cards/${encodeURIComponent(cardId)}/send`, {
+    method: 'POST',
+    body: JSON.stringify({ recipient_id: recipientId, message }),
+  });
+}
+
+export async function analysePhoto(
+  imageUri: string,
+  goal = 'recreate',
+  userId?: string,
+): Promise<AnalysePhotoAPIResponse> {
+  const resolvedUserId = userId ?? (await getDeviceUserId());
+  const formData = new FormData();
+
+  if (Platform.OS === 'web') {
+    const blob = await (await fetch(imageUri)).blob();
+    formData.append('file', blob, 'photo.jpg');
+  } else {
+    formData.append('file', {
+      uri: imageUri,
+      name: 'photo.jpg',
+      type: 'image/jpeg',
+    } as unknown as Blob);
+  }
+
+  formData.append('goal', goal);
+  formData.append('user_id', resolvedUserId);
+
+  return apiFetch<AnalysePhotoAPIResponse>('/analyse-photo', {
+    method: 'POST',
+    body: formData,
+  });
+}
+
+export async function refinePhoto(params: {
+  sessionId?: string;
+  context?: Record<string, unknown>;
+  selectedStyle?: string;
+  message: string;
+}): Promise<{ session_id?: string | null; refinement: RefinedPhotoResponse }> {
+  return apiFetch('/refine-photo', {
+    method: 'POST',
+    body: JSON.stringify({
+      session_id: params.sessionId,
+      context: params.context,
+      selected_style: params.selectedStyle,
+      message: params.message,
+    }),
+  });
+}
+
+export async function guideLiveFrame(params: {
+  frameBase64: string;
+  cardId?: string;
+  previousInstructions?: string[];
+}): Promise<LiveGuidanceResponse> {
+  return apiFetch<LiveGuidanceResponse>('/guide-live-frame', {
+    method: 'POST',
+    body: JSON.stringify({
+      frame_base64: params.frameBase64,
+      card_id: params.cardId,
+      previous_instructions: params.previousInstructions ?? [],
+    }),
+  });
+}
