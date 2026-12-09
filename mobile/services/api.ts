@@ -78,16 +78,19 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const isFormData =
     typeof FormData !== 'undefined' && init?.body instanceof FormData;
 
-  let authHeader: Record<string, string> = {};
+  const authHeaders: Record<string, string> = {};
   try {
     const {
       data: { session },
     } = await supabase.auth.getSession();
     if (session?.access_token) {
-      authHeader = { Authorization: `Bearer ${session.access_token}` };
+      authHeaders.Authorization = `Bearer ${session.access_token}`;
+      authHeaders['X-User-Id'] = session.user.id;
+    } else {
+      authHeaders['X-User-Id'] = await getDeviceUserId();
     }
   } catch {
-    // proceed without auth header
+    authHeaders['X-User-Id'] = await getDeviceUserId();
   }
 
   const controller = new AbortController();
@@ -101,7 +104,7 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
       headers: {
         Accept: 'application/json',
         ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
-        ...authHeader,
+        ...authHeaders,
         ...(init?.headers ?? {}),
       },
     });
@@ -166,12 +169,55 @@ export async function fetchCardById(cardId: string): Promise<PictureCard> {
   return apiFetch<PictureCard>(`/cards/${encodeURIComponent(cardId)}`);
 }
 
+async function localUriToBase64(uri: string): Promise<string | null> {
+  if (!uri || uri.startsWith('http://') || uri.startsWith('https://')) {
+    return null;
+  }
+  if (uri.startsWith('data:image/')) {
+    return uri;
+  }
+  try {
+    if (Platform.OS === 'web') {
+      const blob = await (await fetch(uri)).blob();
+      return await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onloadend = () => resolve(String(reader.result ?? ''));
+        reader.onerror = () => reject(new Error('Failed to read image blob'));
+        reader.readAsDataURL(blob);
+      });
+    }
+    const localFile = new File(uri);
+    if (localFile.exists) {
+      return await localFile.base64();
+    }
+  } catch {
+    // fall back to passing URI
+  }
+  return null;
+}
+
 export async function createCard(payload: PictureCardCreatePayload): Promise<PictureCard> {
+  let imageBase64 = payload.image_base64;
+  if (!imageBase64 && payload.reference_image_path) {
+    const converted = await localUriToBase64(payload.reference_image_path);
+    if (converted) {
+      imageBase64 = converted;
+    }
+  }
   return apiFetch<PictureCard>('/cards', {
     method: 'POST',
-    body: JSON.stringify(payload),
+    body: JSON.stringify({
+      ...payload,
+      ...(imageBase64 ? { image_base64: imageBase64 } : {}),
+    }),
   });
 }
+
+export const createPictureCard = createCard;
+export const getCollection = fetchCollection;
+export const getReceivedCards = fetchReceivedCards;
+export const saveCard = saveCardToCollection;
+export const sendCardToContact = sendCardById;
 
 export async function deleteCard(cardId: string): Promise<{ deleted: boolean; id: string }> {
   return apiFetch<{ deleted: boolean; id: string }>(

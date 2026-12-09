@@ -142,6 +142,33 @@ export default function RecreateScreen() {
     }
   }
 
+  function applyRefinementToAnalysis(ref: RefinedPhotoResponse) {
+    setRefinement(ref);
+    setAnalysis((prev) => {
+      if (!prev) return prev;
+      return {
+        ...prev,
+        summary: ref.reply || prev.summary,
+        lighting: {
+          ...prev.lighting,
+          key_light: ref.lighting_adjustments?.[0] || prev.lighting.key_light,
+        },
+        pose: {
+          ...prev.pose,
+          stance: ref.pose_adjustments?.[0] || prev.pose.stance,
+        },
+        composition: {
+          ...prev.composition,
+          framing: ref.camera_adjustments?.[0] || prev.composition.framing,
+        },
+        ai_instructions:
+          ref.updated_instructions?.length > 0
+            ? ref.updated_instructions
+            : prev.ai_instructions,
+      };
+    });
+  }
+
   async function handleSelectStyle(style: AlternativeStyle) {
     setSelectedStyle(style);
     setCardTitle(`${style.name} (${selectedGoal})`);
@@ -156,7 +183,7 @@ export default function RecreateScreen() {
         selectedStyle: style.name,
         message: `Adapt the shooting recipe to the "${style.name}" style (${style.mood}).`,
       });
-      setRefinement(res.refinement);
+      applyRefinementToAnalysis(res.refinement);
       setChatHistory((prev) => [
         ...prev,
         {
@@ -195,7 +222,7 @@ export default function RecreateScreen() {
         selectedStyle: selectedStyle?.name,
         message: trimmed,
       });
-      setRefinement(res.refinement);
+      applyRefinementToAnalysis(res.refinement);
       setChatHistory((prev) => [
         ...prev,
         {
@@ -417,117 +444,54 @@ export default function RecreateScreen() {
           {/* Analysis Results */}
           {analysis ? (
             <View style={styles.resultsWrap}>
-              <View style={styles.summaryCard}>
-                <Text style={styles.summaryTitle}>AI Director Summary</Text>
-                <Text style={styles.summaryText}>{analysis.summary}</Text>
-              </View>
-
-              {/* Live Picture Card Recipe Breakdown */}
+              {/* Compact 3-Row Analysis Card */}
               <View style={styles.breakdownCard}>
                 <Text style={styles.cardHeader}>
-                  Live Recipe Preview
+                  Quick Shot Tips
                   {selectedStyle ? ` • ${selectedStyle.name}` : ''}
                 </Text>
 
-                <View style={styles.metricBlock}>
-                  <Text style={styles.metricTitle}>Lighting</Text>
-                  <Text style={styles.metricLine}>
-                    Key: {analysis.lighting.key_light}
-                  </Text>
-                  {analysis.lighting.fill_light ? (
-                    <Text style={styles.metricLine}>
-                      Fill: {analysis.lighting.fill_light}
-                    </Text>
-                  ) : null}
-                  {analysis.lighting.rim_light ? (
-                    <Text style={styles.metricLine}>
-                      Rim: {analysis.lighting.rim_light}
-                    </Text>
-                  ) : null}
-                  <Text style={styles.metricLine}>
-                    Contrast: {analysis.lighting.contrast_ratio}
-                  </Text>
-                  {analysis.lighting.notes ? (
-                    <Text style={styles.metricLine}>{analysis.lighting.notes}</Text>
-                  ) : null}
-                  {refinement?.lighting_adjustments?.map((adj, idx) => (
-                    <Text key={`l-${idx}`} style={styles.refinedLine}>
-                      + {adj}
-                    </Text>
-                  ))}
-                </View>
-
-                <View style={styles.metricBlock}>
-                  <Text style={styles.metricTitle}>Composition</Text>
-                  <Text style={styles.metricLine}>
-                    {analysis.composition.framing} ({analysis.composition.aspect_ratio})
-                  </Text>
-                  <Text style={styles.metricLine}>
-                    Focal Point: {analysis.composition.focal_point}
-                  </Text>
-                  <Text style={styles.metricLine}>
-                    {analysis.composition.rule_of_thirds}
-                  </Text>
-                  <Text style={styles.metricLine}>
-                    Background: {analysis.composition.background_notes}
+                <View style={styles.compactRow}>
+                  <Ionicons name="sunny-outline" size={16} color="#F5A623" />
+                  <Text style={styles.compactLabel}>Light</Text>
+                  <Text style={styles.compactValue} numberOfLines={1}>
+                    {String(analysis.lighting.key_light || analysis.lighting.notes || '')}
                   </Text>
                 </View>
 
-                <View style={styles.metricBlock}>
-                  <Text style={styles.metricTitle}>Pose</Text>
-                  <Text style={styles.metricLine}>{analysis.pose.stance}</Text>
-                  <Text style={styles.metricLine}>
-                    Head & Gaze: {analysis.pose.head_angle} — {analysis.pose.gaze}
+                <View style={styles.compactRow}>
+                  <Ionicons name="body-outline" size={16} color="#38BDF8" />
+                  <Text style={styles.compactLabel}>Pose</Text>
+                  <Text style={styles.compactValue} numberOfLines={1}>
+                    {String(analysis.pose.stance || analysis.pose.head_angle || '')}
                   </Text>
-                  {analysis.pose.hands ? (
-                    <Text style={styles.metricLine}>Hands: {analysis.pose.hands}</Text>
-                  ) : null}
-                  {analysis.pose.expression ? (
-                    <Text style={styles.metricLine}>
-                      Expression: {analysis.pose.expression}
-                    </Text>
-                  ) : null}
-                  {refinement?.pose_adjustments?.map((adj, idx) => (
-                    <Text key={`p-${idx}`} style={styles.refinedLine}>
-                      + {adj}
-                    </Text>
-                  ))}
                 </View>
 
-                <View style={styles.metricBlock}>
-                  <Text style={styles.metricTitle}>Camera</Text>
-                  <Text style={styles.metricLine}>
-                    {analysis.camera.focal_length_mm}mm • {analysis.camera.aperture} •{' '}
-                    {analysis.camera.shutter_speed} • ISO {analysis.camera.iso}
+                <View style={styles.compactRow}>
+                  <Ionicons name="crop-outline" size={16} color="#22C55E" />
+                  <Text style={styles.compactLabel}>Framing</Text>
+                  <Text style={styles.compactValue} numberOfLines={1}>
+                    {analysis.composition.framing}
                   </Text>
-                  {analysis.camera.white_balance ? (
-                    <Text style={styles.metricLine}>
-                      White Balance: {analysis.camera.white_balance}
-                    </Text>
-                  ) : null}
-                  {refinement?.camera_adjustments?.map((adj, idx) => (
-                    <Text key={`c-${idx}`} style={styles.refinedLine}>
-                      + {adj}
-                    </Text>
-                  ))}
                 </View>
 
-                <View style={styles.metricBlock}>
-                  <Text style={styles.metricTitle}>Step-by-Step Instructions</Text>
-                  {activeInstructions.map((step, i) => (
-                    <Text key={`step-${i}`} style={styles.stepLine}>
-                      {i + 1}. {step}
-                    </Text>
-                  ))}
-                </View>
+                {activeInstructions.length > 0 ? (
+                  <View style={styles.metricBlock}>
+                    {activeInstructions.map((step, i) => (
+                      <Text key={`step-${i}`} style={styles.stepLine}>
+                        • {step}
+                      </Text>
+                    ))}
+                  </View>
+                ) : null}
               </View>
 
-              {/* 3 Selectable Alternative Style Cards */}
-              <Text style={styles.sectionLabel}>3 Alternative Styles</Text>
+              {/* 3 Simple Style Chips */}
+              <Text style={styles.sectionLabel}>Try a Style</Text>
               <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.stylesScroll}
+                contentContainerStyle={styles.goalsScroll}
               >
                 {analysis.alternativeStyles.map((style) => {
                   const isSelected = selectedStyle?.name === style.name;
@@ -536,22 +500,18 @@ export default function RecreateScreen() {
                       key={style.name}
                       onPress={() => handleSelectStyle(style)}
                       style={[
-                        styles.altStyleCard,
-                        isSelected && styles.altStyleCardActive,
+                        styles.goalChip,
+                        isSelected && styles.goalChipActive,
                       ]}
                     >
-                      <View style={styles.altStyleTop}>
-                        <Text style={styles.altStyleName}>{style.name}</Text>
-                        {isSelected ? (
-                          <Ionicons name="checkmark-circle" size={18} color="#F5A623" />
-                        ) : null}
-                      </View>
-                      <Text style={styles.altStyleMood}>{style.mood}</Text>
-                      <Text style={styles.altStyleDesc}>{style.description}</Text>
-                      <Text style={styles.altStyleTweak}>
-                        Camera: {style.camera_tweaks}
+                      <Text
+                        style={[
+                          styles.goalChipText,
+                          isSelected && styles.goalChipTextActive,
+                        ]}
+                      >
+                        {style.name}
                       </Text>
-                      <Text style={styles.altStyleTweak}>Pose: {style.pose_tweaks}</Text>
                     </Pressable>
                   );
                 })}
@@ -896,6 +856,25 @@ const styles = StyleSheet.create({
     color: '#F8FAFC',
     fontSize: 16,
     fontWeight: '700',
+  },
+  compactRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 6,
+    borderTopWidth: 1,
+    borderTopColor: '#1F2430',
+  },
+  compactLabel: {
+    color: '#94A3B8',
+    fontSize: 12,
+    fontWeight: '700',
+    width: 58,
+  },
+  compactValue: {
+    flex: 1,
+    color: '#F8FAFC',
+    fontSize: 13,
   },
   metricBlock: {
     gap: 4,

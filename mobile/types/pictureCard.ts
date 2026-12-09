@@ -67,7 +67,8 @@ export interface PictureCardCreatePayload {
   description?: string | null;
   source_type?: 'explore' | 'live' | 'recreate' | 'upload';
   category: string;
-  reference_image_path: string;
+  reference_image_path?: string;
+  image_base64?: string;
   pose_details?: PoseDetails;
   camera_settings?: CameraSettings;
   lighting_details?: LightingDetails;

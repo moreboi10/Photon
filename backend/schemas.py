@@ -114,7 +114,8 @@ class PictureCardCreate(BaseModel):
     description: str | None = None
     source_type: Literal["explore", "live", "recreate", "upload"] = "recreate"
     category: str = "Cinematic portraits"
-    reference_image_path: str
+    reference_image_path: str | None = None
+    image_base64: str | None = None
     pose_details: dict[str, Any] = Field(default_factory=dict)
     camera_settings: dict[str, Any] = Field(default_factory=dict)
     lighting_details: dict[str, Any] = Field(default_factory=dict)

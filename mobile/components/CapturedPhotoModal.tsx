@@ -102,11 +102,38 @@ export function CapturedPhotoModal({
         source_type: sourceType,
         category: defaultCategory,
         reference_image_path: imageUri,
+        pose_details: {
+          stance: 'Relaxed natural posture',
+        },
+        lighting_details: {
+          key_light: 'Soft natural light',
+        },
+        ai_instructions: {
+          steps: ['Face toward the softest light source and keep a relaxed expression.'],
+        },
         visibility: 'private',
         is_featured: false,
       });
       setSavedCard(true);
-      Alert.alert('Saved Privately', `"${created.title}" added to My Collection.`);
+      if (Platform.OS === 'web') {
+        onClose();
+        router.push('/(tabs)/collection');
+      } else {
+        Alert.alert(
+          'Saved Privately',
+          `"${created.title}" added to My Collection.`,
+          [
+            {
+              text: 'View Collection',
+              onPress: () => {
+                onClose();
+                router.push('/(tabs)/collection');
+              },
+            },
+            { text: 'OK', style: 'cancel' },
+          ],
+        );
+      }
     } catch (err) {
       Alert.alert(
         'Save failed',

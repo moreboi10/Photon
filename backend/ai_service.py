@@ -165,16 +165,12 @@ def analyse_photo(image_bytes: bytes, goal: str = "recreate") -> PhotoAnalysisRe
     """Analyse an uploaded photo (compressed to max 1024px) and return structured guidance."""
     compressed = compress_image(image_bytes, max_dimension=1024, quality=85)
     prompt = (
-        "You are PHOTON, an observant, world-class AI photography director.\n"
-        f"Analyse the uploaded image specifically for the user's goal: '{goal}'.\n\n"
-        "CRITICAL GROUNDING RULES:\n"
-        "- Reference concrete visual details ACTUALLY visible in this image: specific clothing colors/textures, "
-        "background objects or architecture, exact shadow and key-light direction on the face/subject, "
-        "current head tilt, gaze, hand placement, and framing crop.\n"
-        "- Do NOT give generic photography platitudes. Every lighting, composition, pose, camera, and "
-        "ai_instructions field must directly describe or improve what is in this exact frame.\n"
-        "- Generate exactly 3 bespoke alternativeStyles tailored specifically to this subject, wardrobe, "
-        "and environment (not generic templates)."
+        "Speak like a friendly photographer giving quick tips to a beginner. "
+        "Use simple, everyday words—no camera jargon (no ISO, f-stop, focal length, or Kelvin). "
+        "Keep every single field to 1 short, punchy sentence (maximum 12 words per tip).\n\n"
+        f"Analyse this photo for the goal: '{goal}'. "
+        "Reference what you actually see in the image (clothing, background, light direction, pose, crop) "
+        "and provide 3 simple, distinct alternativeStyles tailored to this scene."
     )
     return _call_gemini_structured(
         fn_name="analyse_photo",
@@ -194,12 +190,10 @@ def refine_photo(
 ) -> RefinedPhotoResponse:
     """Refine photo instructions conversationally based on session context and chosen style."""
     prompt = (
-        "You are PHOTON, an expert AI photography coach.\n"
-        "Given the real visual analysis context of the user's photo, their selected style direction, "
-        "and their latest refinement request, respond conversationally and update the shooting recipe.\n\n"
-        "CRITICAL GROUNDING RULES:\n"
-        "- Keep referencing the specific scene, wardrobe, background, lighting, and pose details from the Context JSON.\n"
-        "- Apply the user's request faithfully without contradicting constraints they asked to preserve.\n\n"
+        "Speak like a friendly photographer giving quick tips to a beginner. "
+        "Use simple, everyday words—no camera jargon (no ISO, f-stop, focal length, or Kelvin). "
+        "Keep every tip and reply short and punchy (maximum 12 words per tip).\n\n"
+        "Update the shooting recipe using the photo context, selected style, and user request.\n"
         f"Selected Style: {selected_style or 'Current Analysis'}\n"
         f"Context JSON: {json.dumps(context, default=str)}\n"
         f"User Message: {user_message}"
@@ -223,16 +217,13 @@ def guide_live_frame(
     ref_text = json.dumps(reference_card, default=str) if reference_card else "None"
 
     prompt = (
-        "You are PHOTON's real-time voice photography coach.\n"
-        "Inspect this live camera frame carefully: note the subject's actual position, headroom, "
-        "background clutter, shadow direction, and posture.\n\n"
-        "CRITICAL GROUNDING RULES:\n"
-        "- Give ONE concise, spoken-friendly sentence in `instruction` referencing what you actually see "
-        "in this frame (e.g., specific background element, chin angle, headroom, or light side) to tell "
-        "the photographer/subject what to adjust next, or confirm the shot is ready ('capture_now').\n"
-        "- In `reason` and `next_check`, cite the specific visual cue from this frame.\n"
-        f"- Avoid repeating these previous instructions verbatim: {prev_text}.\n"
-        f"- Target Reference Card (if any): {ref_text}"
+        "Speak like a friendly photographer giving quick tips to a beginner. "
+        "Use simple, everyday words—no camera jargon (no ISO, f-stop, focal length, or Kelvin). "
+        "Keep every single field to 1 short, punchy sentence (maximum 12 words per tip).\n\n"
+        "Look at this live camera frame and give one clear instruction referencing what you see "
+        "(subject position, headroom, background, light, or pose). "
+        f"Avoid repeating: {prev_text}.\n"
+        f"Target Reference Card (if any): {ref_text}"
     )
     return _call_gemini_structured(
         fn_name="guide_live_frame",
