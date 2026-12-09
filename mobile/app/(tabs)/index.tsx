@@ -61,10 +61,14 @@ export default function HomeScreen() {
       >
         {/* Hero Banner */}
         <View style={styles.heroCard}>
-          <View style={styles.brandRow}>
+          <Pressable
+            style={styles.brandRow}
+            onLongPress={() => router.push('/diagnostics')}
+            delayLongPress={500}
+          >
             <View style={styles.logoDot} />
             <Text style={styles.brandLabel}>PHOTON</Text>
-          </View>
+          </Pressable>
           <Text style={styles.tagline}>Your Personal AI Photographer</Text>
           <Text style={styles.heroSubtitle}>
             Get real-time voice coaching behind the lens or break down any reference shot into pose, lighting, and camera steps.

@@ -104,6 +104,8 @@ class HealthResponse(BaseModel):
     status: str
     service: str
     model: str
+    gemini_configured: bool
+    supabase_connected: bool
 
 
 class PictureCardCreate(BaseModel):

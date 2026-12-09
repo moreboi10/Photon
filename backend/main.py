@@ -6,6 +6,8 @@ import base64
 import logging
 import os
 import re
+import time
+import traceback
 import uuid
 from pathlib import Path
 from typing import Any
@@ -48,6 +50,21 @@ load_dotenv(dotenv_path=_env_path)
 app = FastAPI(title="PHOTON API", version="0.1.0")
 
 
+@app.middleware("http")
+async def request_logger_middleware(request: Request, call_next: Any) -> Any:
+    started = time.perf_counter()
+    response = await call_next(request)
+    duration_ms = (time.perf_counter() - started) * 1000
+    logger.info(
+        "%s %s -> %d (%.1fms)",
+        request.method,
+        request.url.path,
+        response.status_code,
+        duration_ms,
+    )
+    return response
+
+
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(
     request: Request, exc: RequestValidationError
@@ -56,6 +73,16 @@ async def validation_exception_handler(
     return JSONResponse(
         status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
         content={"detail": exc.errors()},
+    )
+
+
+@app.exception_handler(Exception)
+async def global_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+    logger.error("Unhandled exception on %s %s: %s", request.method, request.url.path, exc)
+    traceback.print_exc()
+    return JSONResponse(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        content={"detail": str(exc)},
     )
 
 
@@ -208,10 +235,23 @@ def _promote_image_to_public(
 
 @app.get("/health", response_model=HealthResponse)
 def health_check() -> HealthResponse:
+    load_dotenv(dotenv_path=_env_path)
+    gemini_configured = bool(os.getenv("GEMINI_API_KEY", "").strip())
+    supabase_connected = False
+
+    if supabase is not None:
+        try:
+            supabase.table("picture_cards").select("id").limit(1).execute()
+            supabase_connected = True
+        except Exception as exc:
+            logger.warning("Health check Supabase query failed: %s", exc)
+
     return HealthResponse(
         status="ok",
         service="PHOTON API",
         model=ai_service.GEMINI_MODEL,
+        gemini_configured=gemini_configured,
+        supabase_connected=supabase_connected,
     )
 
 
