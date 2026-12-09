@@ -60,7 +60,8 @@ def test_analyse_photo_with_pillow_jpeg_returns_gemini_breakdown() -> None:
     body = response.json()
     analysis = body["analysis"]
 
-    assert analysis["lighting"]
-    assert analysis["composition"]
-    assert analysis["pose"]
+    assert analysis["lighting"]["current"]
+    assert analysis["lighting"]["fix"]
+    assert analysis["camera_metrics"]["iso"]
+    assert len(analysis["pose_guide"]["steps"]) >= 3
     assert len(analysis["alternativeStyles"]) == 3

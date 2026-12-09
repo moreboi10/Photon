@@ -13,36 +13,26 @@ from pydantic import BaseModel, Field
 # ---------------------------------------------------------------------------
 
 
-class LightingAnalysis(BaseModel):
-    key_light: str = Field(description="Direction, quality, and color of the main light.")
-    fill_light: str = Field(description="Secondary fill light or shadow detail.")
-    rim_light: str = Field(description="Backlight or edge separation light, if any.")
-    contrast_ratio: str = Field(description="Overall contrast level (e.g., Soft 2:1, Dramatic 6:1).")
-    notes: str = Field(description="Actionable lighting observations for recreating the shot.")
+class CameraMetrics(BaseModel):
+    iso: str = Field(description="Recommended ISO range, e.g. 'ISO 100–200'.")
+    brightness: str = Field(description="Exposure/brightness assessment, e.g. '+0.3 EV / Slightly Bright'.")
+    contrast: str = Field(description="Contrast level, e.g. 'Medium-High'.")
+    focus: str = Field(description="Focus target and depth-of-field note, e.g. 'Sharp on eyes, soft background'.")
+    angle_framing: str = Field(description="Camera angle and framing crop, e.g. 'Eye-level, chest-up medium shot'.")
 
 
-class CompositionAnalysis(BaseModel):
-    framing: str = Field(description="Crop and shot size (e.g., Waist-up, Close-up).")
-    aspect_ratio: str = Field(description="Recommended aspect ratio such as 4:5 or 1:1.")
-    focal_point: str = Field(description="Primary visual anchor in the frame.")
-    rule_of_thirds: str = Field(description="Subject placement and leading lines.")
-    background_notes: str = Field(description="Depth, clutter, and background separation.")
+class PoseGuide(BaseModel):
+    summary: str = Field(description="1 concise line summarizing the pose.")
+    steps: list[str] = Field(
+        min_length=3,
+        max_length=4,
+        description="3-4 short, precise instructions covering Head & Chin, Shoulders & Torso, Hands, and Weight/Stance (under 12 words each).",
+    )
 
 
-class PoseAnalysis(BaseModel):
-    stance: str = Field(description="Body posture and weight distribution.")
-    head_angle: str = Field(description="Chin position and head tilt.")
-    gaze: str = Field(description="Eye direction and camera connection.")
-    hands: str = Field(description="Hand and arm placement.")
-    expression: str = Field(description="Facial expression and mood.")
-
-
-class CameraSettings(BaseModel):
-    focal_length_mm: int = Field(description="Estimated or recommended focal length in mm.")
-    aperture: str = Field(description="Recommended aperture (e.g., f/1.8, f/2.8).")
-    shutter_speed: str = Field(description="Recommended shutter speed (e.g., 1/250s).")
-    iso: int = Field(description="Recommended ISO sensitivity.")
-    white_balance: str = Field(description="Color temperature / white balance guidance.")
+class SimpleLighting(BaseModel):
+    current: str = Field(description="1 short sentence describing the current light in the photo.")
+    fix: str = Field(description="1 short sentence on how to improve or recreate the light.")
 
 
 class AlternativeStyle(BaseModel):
@@ -55,11 +45,10 @@ class AlternativeStyle(BaseModel):
 
 
 class PhotoAnalysisResponse(BaseModel):
-    summary: str = Field(description="Concise 1-2 sentence overview of the photo and goal.")
-    lighting: LightingAnalysis
-    composition: CompositionAnalysis
-    pose: PoseAnalysis
-    camera: CameraSettings
+    summary: str = Field(description="Concise 1-sentence overview of the photo.")
+    camera_metrics: CameraMetrics
+    pose_guide: PoseGuide
+    lighting: SimpleLighting
     ai_instructions: list[str] = Field(
         description="Step-by-step actionable instructions to recreate or improve the shot."
     )

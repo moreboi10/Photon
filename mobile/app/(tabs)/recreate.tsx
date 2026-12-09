@@ -10,6 +10,7 @@ import {
   Platform,
   Pressable,
   ScrollView,
+  Share,
   StyleSheet,
   Text,
   TextInput,
@@ -18,10 +19,12 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { CapturedPhotoModal } from '@/components/CapturedPhotoModal';
+import { SendToContactModal } from '@/components/SendToContactModal';
 import { analysePhoto, createCard, refinePhoto } from '@/services/api';
 import type {
   AlternativeStyle,
   PhotoAnalysisResponse,
+  PictureCard,
   RefinedPhotoResponse,
 } from '@/types/pictureCard';
 
@@ -70,6 +73,9 @@ export default function RecreateScreen() {
   const [savingVisibility, setSavingVisibility] = useState<'private' | 'public' | null>(
     null,
   );
+  const [savedCard, setSavedCard] = useState<PictureCard | null>(null);
+  const [saveToast, setSaveToast] = useState<string | null>(null);
+  const [sendModalVisible, setSendModalVisible] = useState(false);
   const [apiError, setApiError] = useState<string | null>(null);
 
   async function pickFromGallery() {
@@ -111,6 +117,8 @@ export default function RecreateScreen() {
     setRefinement(null);
     setChatHistory([]);
     setCardTitle('');
+    setSavedCard(null);
+    setSaveToast(null);
     setApiError(null);
   }
 
@@ -151,15 +159,19 @@ export default function RecreateScreen() {
         summary: ref.reply || prev.summary,
         lighting: {
           ...prev.lighting,
-          key_light: ref.lighting_adjustments?.[0] || prev.lighting.key_light,
+          fix: ref.lighting_adjustments?.[0] || prev.lighting.fix,
         },
-        pose: {
-          ...prev.pose,
-          stance: ref.pose_adjustments?.[0] || prev.pose.stance,
+        pose_guide: {
+          ...prev.pose_guide,
+          steps:
+            ref.pose_adjustments?.length > 0
+              ? ref.pose_adjustments
+              : prev.pose_guide.steps,
         },
-        composition: {
-          ...prev.composition,
-          framing: ref.camera_adjustments?.[0] || prev.composition.framing,
+        camera_metrics: {
+          ...prev.camera_metrics,
+          angle_framing:
+            ref.camera_adjustments?.[0] || prev.camera_metrics.angle_framing,
         },
         ai_instructions:
           ref.updated_instructions?.length > 0
@@ -243,6 +255,8 @@ export default function RecreateScreen() {
   async function handlePersistCard(visibility: 'private' | 'public') {
     if (!analysis || !imageUri || savingVisibility) return;
     setSavingVisibility(visibility);
+    setApiError(null);
+    setSaveToast(null);
 
     const activeInstructions =
       refinement?.updated_instructions?.length
@@ -269,21 +283,21 @@ export default function RecreateScreen() {
         category: GOAL_TO_CATEGORY[selectedGoal] ?? 'Cinematic portraits',
         reference_image_path: serverImagePath ?? imageUri,
         pose_details: {
-          ...analysis.pose,
+          summary: analysis.pose_guide.summary,
+          steps: analysis.pose_guide.steps.join(' • '),
           ...(refinement?.pose_adjustments?.length
             ? { adjustments: refinement.pose_adjustments.join(' • ') }
             : {}),
         },
         camera_settings: {
-          ...analysis.camera,
-          framing: analysis.composition.framing,
-          aspect_ratio: analysis.composition.aspect_ratio,
+          ...analysis.camera_metrics,
           ...(refinement?.camera_adjustments?.length
             ? { adjustments: refinement.camera_adjustments.join(' • ') }
             : {}),
         },
         lighting_details: {
-          ...analysis.lighting,
+          current: analysis.lighting.current,
+          fix: analysis.lighting.fix,
           ...(refinement?.lighting_adjustments?.length
             ? { adjustments: refinement.lighting_adjustments.join(' • ') }
             : {}),
@@ -296,28 +310,52 @@ export default function RecreateScreen() {
         is_featured: false,
       });
 
-      Alert.alert(
-        visibility === 'public' ? 'Published to Explore' : 'Saved Privately',
-        `"${created.title}" is now in My Collection.`,
-        [
-          {
-            text: 'View Card',
-            onPress: () => router.push(`/card/${created.id}`),
-          },
-          {
-            text: 'My Collection',
-            onPress: () => router.push('/(tabs)/collection'),
-          },
-          { text: 'Stay Here', style: 'cancel' },
-        ],
-      );
+      setSavedCard(created);
+      const toastMsg =
+        visibility === 'public'
+          ? `Published "${created.title}" to Public!`
+          : `Saved "${created.title}" privately!`;
+      setSaveToast(toastMsg);
+
+      if (Platform.OS !== 'web') {
+        Alert.alert(
+          visibility === 'public' ? 'Published to Public' : 'Saved Privately',
+          `"${created.title}" is now in My Collection.`,
+          [
+            {
+              text: 'View Card',
+              onPress: () => router.push(`/card/${created.id}`),
+            },
+            {
+              text: 'My Collection',
+              onPress: () => router.push('/(tabs)/collection'),
+            },
+            { text: 'Stay Here', style: 'cancel' },
+          ],
+        );
+      }
     } catch (err) {
-      Alert.alert(
-        'Save failed',
-        err instanceof Error ? err.message : 'Could not save Picture Card.',
-      );
+      const msg = err instanceof Error ? err.message : 'Could not save Picture Card.';
+      setApiError(msg);
+      Alert.alert('Save failed', msg);
     } finally {
       setSavingVisibility(null);
+    }
+  }
+
+  async function handleShareAction() {
+    if (savedCard) {
+      setSendModalVisible(true);
+      return;
+    }
+    if (!analysis) return;
+    try {
+      await Share.share({
+        title: cardTitle.trim() || `${selectedGoal} Recipe`,
+        message: `${cardTitle.trim() || selectedGoal} — ${analysis.pose_guide.summary}\n• ${analysis.pose_guide.steps.join('\n• ')}`,
+      });
+    } catch {
+      // cancelled
     }
   }
 
@@ -444,46 +482,71 @@ export default function RecreateScreen() {
           {/* Analysis Results */}
           {analysis ? (
             <View style={styles.resultsWrap}>
-              {/* Compact 3-Row Analysis Card */}
+              {/* Compact 2x2 Camera Settings Grid */}
               <View style={styles.breakdownCard}>
                 <Text style={styles.cardHeader}>
-                  Quick Shot Tips
+                  Camera Settings
                   {selectedStyle ? ` • ${selectedStyle.name}` : ''}
                 </Text>
 
-                <View style={styles.compactRow}>
-                  <Ionicons name="sunny-outline" size={16} color="#F5A623" />
-                  <Text style={styles.compactLabel}>Light</Text>
-                  <Text style={styles.compactValue} numberOfLines={1}>
-                    {String(analysis.lighting.key_light || analysis.lighting.notes || '')}
-                  </Text>
-                </View>
-
-                <View style={styles.compactRow}>
-                  <Ionicons name="body-outline" size={16} color="#38BDF8" />
-                  <Text style={styles.compactLabel}>Pose</Text>
-                  <Text style={styles.compactValue} numberOfLines={1}>
-                    {String(analysis.pose.stance || analysis.pose.head_angle || '')}
-                  </Text>
+                <View style={styles.metricsGrid}>
+                  <View style={styles.metricTile}>
+                    <Text style={styles.metricTileLabel}>ISO</Text>
+                    <Text style={styles.metricTileValue} numberOfLines={2}>
+                      {analysis.camera_metrics.iso}
+                    </Text>
+                  </View>
+                  <View style={styles.metricTile}>
+                    <Text style={styles.metricTileLabel}>BRIGHTNESS</Text>
+                    <Text style={styles.metricTileValue} numberOfLines={2}>
+                      {analysis.camera_metrics.brightness}
+                    </Text>
+                  </View>
+                  <View style={styles.metricTile}>
+                    <Text style={styles.metricTileLabel}>CONTRAST</Text>
+                    <Text style={styles.metricTileValue} numberOfLines={2}>
+                      {analysis.camera_metrics.contrast}
+                    </Text>
+                  </View>
+                  <View style={styles.metricTile}>
+                    <Text style={styles.metricTileLabel}>FOCUS</Text>
+                    <Text style={styles.metricTileValue} numberOfLines={2}>
+                      {analysis.camera_metrics.focus}
+                    </Text>
+                  </View>
                 </View>
 
                 <View style={styles.compactRow}>
                   <Ionicons name="crop-outline" size={16} color="#22C55E" />
                   <Text style={styles.compactLabel}>Framing</Text>
-                  <Text style={styles.compactValue} numberOfLines={1}>
-                    {analysis.composition.framing}
+                  <Text style={styles.compactValue}>
+                    {analysis.camera_metrics.angle_framing}
                   </Text>
                 </View>
 
-                {activeInstructions.length > 0 ? (
-                  <View style={styles.metricBlock}>
-                    {activeInstructions.map((step, i) => (
-                      <Text key={`step-${i}`} style={styles.stepLine}>
-                        • {step}
-                      </Text>
-                    ))}
-                  </View>
-                ) : null}
+                <View style={styles.compactRow}>
+                  <Ionicons name="sunny-outline" size={16} color="#F5A623" />
+                  <Text style={styles.compactLabel}>Light</Text>
+                  <Text style={styles.compactValue}>
+                    {analysis.lighting.current} Fix: {analysis.lighting.fix}
+                  </Text>
+                </View>
+              </View>
+
+              {/* Numbered Precise Pose Checklist */}
+              <View style={styles.breakdownCard}>
+                <Text style={styles.cardHeader}>Precise Pose Checklist</Text>
+                <Text style={styles.poseSummary}>{analysis.pose_guide.summary}</Text>
+                <View style={styles.poseStepsList}>
+                  {analysis.pose_guide.steps.map((step, i) => (
+                    <View key={`pose-step-${i}`} style={styles.poseStepRow}>
+                      <View style={styles.poseStepBadge}>
+                        <Text style={styles.poseStepNum}>{i + 1}</Text>
+                      </View>
+                      <Text style={styles.poseStepText}>{step}</Text>
+                    </View>
+                  ))}
+                </View>
               </View>
 
               {/* 3 Simple Style Chips */}
@@ -589,6 +652,16 @@ export default function RecreateScreen() {
                   placeholderTextColor="#64748B"
                 />
 
+                {saveToast ? (
+                  <View style={styles.saveToastBanner}>
+                    <Ionicons name="checkmark-circle" size={18} color="#22C55E" />
+                    <Text style={styles.saveToastText}>{saveToast}</Text>
+                    <Pressable onPress={() => router.push('/(tabs)/collection')}>
+                      <Text style={styles.saveToastLink}>View</Text>
+                    </Pressable>
+                  </View>
+                ) : null}
+
                 <View style={styles.persistRow}>
                   <Pressable
                     style={({ pressed }) => [
@@ -603,7 +676,7 @@ export default function RecreateScreen() {
                       <ActivityIndicator color="#F8FAFC" size="small" />
                     ) : (
                       <>
-                        <Ionicons name="lock-closed-outline" size={17} color="#F8FAFC" />
+                        <Ionicons name="lock-closed-outline" size={16} color="#F8FAFC" />
                         <Text style={styles.savePrivateText}>Save Privately</Text>
                       </>
                     )}
@@ -622,12 +695,22 @@ export default function RecreateScreen() {
                       <ActivityIndicator color="#0B0C10" size="small" />
                     ) : (
                       <>
-                        <Ionicons name="globe-outline" size={17} color="#0B0C10" />
-                        <Text style={styles.publishText}>Publish to Explore</Text>
+                        <Ionicons name="globe-outline" size={16} color="#0B0C10" />
+                        <Text style={styles.publishText}>Publish to Public</Text>
                       </>
                     )}
                   </Pressable>
                 </View>
+
+                <Pressable
+                  style={({ pressed }) => [styles.shareCardBtn, pressed && styles.pressed]}
+                  onPress={handleShareAction}
+                >
+                  <Ionicons name="paper-plane-outline" size={16} color="#38BDF8" />
+                  <Text style={styles.shareCardText}>
+                    {savedCard ? 'Share to Contacts' : 'Share Recipe'}
+                  </Text>
+                </Pressable>
               </View>
             </View>
           ) : null}
@@ -641,6 +724,12 @@ export default function RecreateScreen() {
         defaultTitle={`${selectedGoal} Photo`}
         defaultCategory={GOAL_TO_CATEGORY[selectedGoal] ?? 'Cinematic portraits'}
         onClose={() => setActionModalVisible(false)}
+      />
+
+      <SendToContactModal
+        visible={sendModalVisible}
+        card={savedCard}
+        onClose={() => setSendModalVisible(false)}
       />
     </SafeAreaView>
   );
@@ -875,6 +964,101 @@ const styles = StyleSheet.create({
     flex: 1,
     color: '#F8FAFC',
     fontSize: 13,
+  },
+  metricsGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  metricTile: {
+    width: '48%',
+    backgroundColor: '#0B0C10',
+    borderWidth: 1,
+    borderColor: '#232634',
+    borderRadius: 12,
+    padding: 10,
+    gap: 3,
+  },
+  metricTileLabel: {
+    color: '#64748B',
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.6,
+  },
+  metricTileValue: {
+    color: '#F8FAFC',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  poseSummary: {
+    color: '#38BDF8',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  poseStepsList: {
+    gap: 8,
+  },
+  poseStepRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+  },
+  poseStepBadge: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: 'rgba(245, 166, 35, 0.16)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  poseStepNum: {
+    color: '#F5A623',
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  poseStepText: {
+    flex: 1,
+    color: '#E2E8F0',
+    fontSize: 13,
+    lineHeight: 19,
+  },
+  saveToastBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: 'rgba(22, 101, 52, 0.35)',
+    borderWidth: 1,
+    borderColor: '#22C55E',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  saveToastText: {
+    flex: 1,
+    color: '#DCFCE7',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  saveToastLink: {
+    color: '#F5A623',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  shareCardBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    backgroundColor: '#0B0C10',
+    borderWidth: 1,
+    borderColor: '#232634',
+    paddingVertical: 12,
+    borderRadius: 12,
+  },
+  shareCardText: {
+    color: '#38BDF8',
+    fontSize: 13,
+    fontWeight: '700',
   },
   metricBlock: {
     gap: 4,

@@ -380,6 +380,27 @@ def _normalize_phone_last10(phone: str | None) -> str | None:
     return digits[-10:]
 
 
+@app.get("/users/discover", response_model=list[MatchedContact])
+def discover_users(
+    current_user: dict[str, Any] = Depends(get_current_user),
+) -> list[dict[str, Any]]:
+    """Return up to 15 registered PHOTON profiles excluding the current user."""
+    client = _require_supabase()
+    try:
+        resp = (
+            client.table("profiles")
+            .select("id, full_name, email, phone, avatar_url")
+            .neq("id", current_user["id"])
+            .limit(15)
+            .execute()
+        )
+        return resp.data or []
+    except Exception:
+        logger.exception("Failed to discover users in /users/discover")
+        traceback.print_exc()
+        return []
+
+
 @app.post("/contacts/match", response_model=list[MatchedContact])
 def match_contacts(
     payload: ContactMatchRequest,
@@ -460,16 +481,23 @@ def create_card(
         compressed = ai_service.compress_image(image_bytes, max_dimension=1024, quality=85)
         bucket = "public-cards" if payload.visibility == "public" else "private-photos"
         dest_key = f"{owner_id}/{uuid.uuid4()}.jpg"
-        client.storage.from_(bucket).upload(
-            dest_key,
-            compressed,
-            {"content-type": "image/jpeg"},
-        )
-        image_path = (
-            client.storage.from_("public-cards").get_public_url(dest_key)
-            if bucket == "public-cards"
-            else dest_key
-        )
+        try:
+            client.storage.from_(bucket).upload(
+                dest_key,
+                compressed,
+                {"content-type": "image/jpeg"},
+            )
+            image_path = (
+                client.storage.from_("public-cards").get_public_url(dest_key)
+                if bucket == "public-cards"
+                else dest_key
+            )
+        except Exception as exc:
+            logger.exception("Supabase storage upload failed in POST /cards")
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"Failed to upload image to {bucket}: {exc}",
+            ) from exc
     elif payload.visibility == "public" and image_path:
         try:
             image_path = _promote_image_to_public(client, image_path, owner_id)

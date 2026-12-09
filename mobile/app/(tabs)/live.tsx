@@ -23,7 +23,7 @@ import { CapturedPhotoModal } from '@/components/CapturedPhotoModal';
 import { fetchCardById, fetchCards, guideLiveFrame } from '@/services/api';
 import type { LiveGuidanceResponse, PictureCard } from '@/types/pictureCard';
 
-const COACH_INTERVAL_MS = 2800;
+const COACH_INTERVAL_MS = 4500;
 
 function speakInstruction(text: string) {
   if (!text) return;

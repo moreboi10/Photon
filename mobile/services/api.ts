@@ -198,19 +198,36 @@ async function localUriToBase64(uri: string): Promise<string | null> {
 
 export async function createCard(payload: PictureCardCreatePayload): Promise<PictureCard> {
   let imageBase64 = payload.image_base64;
-  if (!imageBase64 && payload.reference_image_path) {
-    const converted = await localUriToBase64(payload.reference_image_path);
+  let referenceImagePath = payload.reference_image_path;
+
+  if (
+    !imageBase64 &&
+    referenceImagePath &&
+    (referenceImagePath.startsWith('file://') ||
+      referenceImagePath.startsWith('blob:') ||
+      referenceImagePath.startsWith('data:'))
+  ) {
+    const converted = await localUriToBase64(referenceImagePath);
     if (converted) {
       imageBase64 = converted;
+      if (referenceImagePath.startsWith('data:') || referenceImagePath.startsWith('blob:')) {
+        referenceImagePath = undefined;
+      }
     }
   }
+
   return apiFetch<PictureCard>('/cards', {
     method: 'POST',
     body: JSON.stringify({
       ...payload,
+      reference_image_path: referenceImagePath,
       ...(imageBase64 ? { image_base64: imageBase64 } : {}),
     }),
   });
+}
+
+export async function discoverUsers(): Promise<MatchedContact[]> {
+  return apiFetch<MatchedContact[]>('/users/discover');
 }
 
 export const createPictureCard = createCard;

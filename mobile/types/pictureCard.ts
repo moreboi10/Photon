@@ -12,7 +12,7 @@ export interface CameraSettings {
   focal_length_mm?: number;
   aperture?: string;
   shutter_speed?: string;
-  iso?: number;
+  iso?: number | string;
   aspect_ratio?: string;
   composition?: string;
   white_balance?: string;
@@ -117,18 +117,29 @@ export interface AlternativeStyle {
   pose_tweaks: string;
 }
 
+export interface CameraMetrics {
+  iso: string;
+  brightness: string;
+  contrast: string;
+  focus: string;
+  angle_framing: string;
+}
+
+export interface PoseGuide {
+  summary: string;
+  steps: string[];
+}
+
+export interface SimpleLighting {
+  current: string;
+  fix: string;
+}
+
 export interface PhotoAnalysisResponse {
   summary: string;
-  lighting: LightingDetails;
-  composition: {
-    framing: string;
-    aspect_ratio: string;
-    focal_point: string;
-    rule_of_thirds: string;
-    background_notes: string;
-  };
-  pose: PoseDetails;
-  camera: CameraSettings;
+  camera_metrics: CameraMetrics;
+  pose_guide: PoseGuide;
+  lighting: SimpleLighting;
   ai_instructions: string[];
   alternativeStyles: AlternativeStyle[];
 }
