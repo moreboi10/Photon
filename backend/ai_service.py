@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 from typing import Any, TypeVar
 
+import httpx
 from dotenv import load_dotenv
 from fastapi import HTTPException, status
 from google import genai
@@ -345,32 +346,94 @@ def refine_photo(
     )
 
 
+_REF_IMAGE_CACHE: dict[str, bytes] = {}
+
+
+def _fetch_reference_image_bytes(url: str | None) -> bytes | None:
+    """Fetch and compress an HTTP(S) reference image with a 3s timeout, cached in memory."""
+    if not url or not url.startswith(("http://", "https://")):
+        return None
+    if url in _REF_IMAGE_CACHE:
+        return _REF_IMAGE_CACHE[url]
+    try:
+        resp = httpx.get(url, timeout=3.0, follow_redirects=True)
+        resp.raise_for_status()
+        compressed = compress_image(resp.content, max_dimension=512, quality=70)
+        if len(_REF_IMAGE_CACHE) >= 24:
+            _REF_IMAGE_CACHE.pop(next(iter(_REF_IMAGE_CACHE)))
+        _REF_IMAGE_CACHE[url] = compressed
+        return compressed
+    except Exception as exc:
+        logger.warning("Reference image fetch failed (%s), falling back to text recipe: %s", url, exc)
+        return None
+
+
 def guide_live_frame(
     frame_bytes: bytes,
     reference_card: dict[str, Any] | None = None,
     previous_instructions: list[str] | None = None,
 ) -> LiveGuidanceResponse:
-    """Analyse a live camera frame (max 512px JPEG quality 70) with PIL 503 fallback."""
+    """Analyse a live camera frame (max 512px JPEG quality 70) with optional reference image."""
     compressed = compress_image(frame_bytes, max_dimension=512, quality=70)
     prev_text = json.dumps(previous_instructions or [])
-    ref_text = json.dumps(reference_card, default=str) if reference_card else "None"
 
-    prompt = (
-        "Speak like a friendly photographer giving quick tips to a beginner. "
-        "Use simple, everyday words—no camera jargon (no ISO, f-stop, focal length, or Kelvin). "
-        "Keep every single field to 1 short, punchy sentence (maximum 12 words per tip).\n\n"
-        "Look at this live camera frame and give one clear instruction referencing what you see "
-        "(subject position, headroom, background, light, or pose). "
-        f"Avoid repeating: {prev_text}.\n"
-        f"Target Reference Card (if any): {ref_text}"
-    )
+    if reference_card:
+        title = reference_card.get("title") or "Selected Picture Card"
+        pose_details = reference_card.get("pose_details") or ""
+        lighting_details = reference_card.get("lighting_details") or ""
+        camera_settings = reference_card.get("camera_settings") or ""
+        ai_instructions = reference_card.get("ai_instructions") or ""
+        ref_url = reference_card.get("reference_image_url") or reference_card.get("reference_image_path")
+        ref_bytes = _fetch_reference_image_bytes(ref_url)
+
+        if ref_bytes is not None:
+            prompt = (
+                f"The user is trying to recreate the first image (Reference Picture Card: '{title}', "
+                f"target pose: '{pose_details}', lighting: '{lighting_details}', camera: '{camera_settings}', "
+                f"tips: '{ai_instructions}'). Compare the second image (their live camera view) against the "
+                "reference and give ONE specific, actionable correction to match the reference pose, head tilt, "
+                "hand placement, camera angle, or lighting right now (e.g., 'Turn your shoulders 30 degrees left "
+                "and lift your chin to match the reference pose' or 'Step two feet closer and tilt the camera "
+                "slightly upward like the reference'). If their pose and framing already match the reference, "
+                "confirm 'Pose locked—hold still and shoot!'\n"
+                f"Avoid repeating: {prev_text}."
+            )
+            contents: Any = [
+                types.Part.from_bytes(data=ref_bytes, mime_type="image/jpeg"),
+                types.Part.from_bytes(data=compressed, mime_type="image/jpeg"),
+                prompt,
+            ]
+        else:
+            prompt = (
+                f"The user is trying to recreate Reference Picture Card '{title}' "
+                f"(target pose: '{pose_details}', lighting: '{lighting_details}', camera: '{camera_settings}', "
+                f"tips: '{ai_instructions}'). Look at their live camera frame and give ONE specific, actionable "
+                "correction to match that reference pose, head tilt, hand placement, camera angle, or lighting "
+                "right now. If it already matches, confirm 'Pose locked—hold still and shoot!'\n"
+                f"Avoid repeating: {prev_text}."
+            )
+            contents = [
+                types.Part.from_bytes(data=compressed, mime_type="image/jpeg"),
+                prompt,
+            ]
+    else:
+        prompt = (
+            "Speak like a friendly photographer giving quick tips to a beginner. "
+            "Use simple, everyday words—no camera jargon (no ISO, f-stop, focal length, or Kelvin). "
+            "Keep every single field to 1 short, punchy sentence (maximum 12 words per tip).\n\n"
+            "Look at this live camera frame and give one clear instruction referencing what you see "
+            "(subject position, headroom, background, light, or pose). "
+            f"Avoid repeating: {prev_text}."
+        )
+        contents = [
+            types.Part.from_bytes(data=compressed, mime_type="image/jpeg"),
+            prompt,
+        ]
+
     try:
         return _call_gemini_structured(
             fn_name="guide_live_frame",
-            contents=[
-                types.Part.from_bytes(data=compressed, mime_type="image/jpeg"),
-                prompt,
-            ],
+            contents=contents,
             schema_cls=LiveGuidanceResponse,
             temperature=0.3,
         )

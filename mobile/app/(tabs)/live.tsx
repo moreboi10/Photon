@@ -20,7 +20,16 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { CapturedPhotoModal } from '@/components/CapturedPhotoModal';
-import { fetchCardById, fetchCards, guideLiveFrame } from '@/services/api';
+import {
+  buildReferenceCardPayload,
+  fetchCardById,
+  fetchCards,
+  guideLiveFrame,
+} from '@/services/api';
+import {
+  getActiveReferenceCard,
+  setActiveReferenceCard,
+} from '@/services/liveReferenceStore';
 import type { LiveGuidanceResponse, PictureCard } from '@/types/pictureCard';
 
 const COACH_INTERVAL_MS = 4500;
@@ -81,7 +90,10 @@ export default function LiveCameraScreen() {
 
   const [guidance, setGuidance] = useState<LiveGuidanceResponse | null>(null);
   const [apiError, setApiError] = useState<string | null>(null);
-  const [selectedCard, setSelectedCard] = useState<PictureCard | null>(null);
+  const [selectedCard, setSelectedCard] = useState<PictureCard | null>(() =>
+    getActiveReferenceCard(),
+  );
+  const [refOverlayExpanded, setRefOverlayExpanded] = useState(true);
 
   const [pickerVisible, setPickerVisible] = useState(false);
   const [availableCards, setAvailableCards] = useState<PictureCard[]>([]);
@@ -183,15 +195,35 @@ export default function LiveCameraScreen() {
     return { dataUrl, base64 };
   }
 
+  // Sync from shared reference store on focus and load cardId route param if needed
+  useFocusEffect(
+    useCallback(() => {
+      setIsFocused(true);
+      const stored = getActiveReferenceCard();
+      if (stored && (!cardId || stored.id === cardId)) {
+        setSelectedCard(stored);
+      }
+      return () => {
+        setIsFocused(false);
+      };
+    }, [cardId]),
+  );
+
   // Load reference card when cardId route param is provided
   useEffect(() => {
     if (!cardId) return;
+    const stored = getActiveReferenceCard();
+    if (stored && stored.id === cardId) {
+      setSelectedCard(stored);
+      return;
+    }
     let mounted = true;
     (async () => {
       try {
         const card = await fetchCardById(cardId);
         if (mounted) {
           setSelectedCard(card);
+          setActiveReferenceCard(card);
         }
       } catch {
         // ignore invalid cardId
@@ -235,6 +267,9 @@ export default function LiveCameraScreen() {
       const res = await guideLiveFrame({
         frameBase64,
         cardId: selectedCard?.id,
+        referenceCard: selectedCard
+          ? buildReferenceCardPayload(selectedCard)
+          : undefined,
         previousInstructions: previousInstructionsRef.current,
       });
 
@@ -256,7 +291,7 @@ export default function LiveCameraScreen() {
       isAnalyzingRef.current = false;
       setAnalyzingFrame(false);
     }
-  }, [selectedCard?.id, voiceEnabled]);
+  }, [selectedCard, voiceEnabled]);
 
   // 2800ms interval loop while AI Coach is active AND camera is mounted
   useEffect(() => {
@@ -471,27 +506,69 @@ export default function LiveCameraScreen() {
           </View>
         </View>
 
-        {/* Selected Picture Card Floating Reference */}
+        {/* Selected Picture Card Collapsible Reference Overlay */}
         {selectedCard ? (
           <View style={styles.refCardFloat}>
-            <Image
-              source={{ uri: selectedCard.reference_image_path }}
-              style={styles.refThumb}
-              contentFit="cover"
-            />
-            <View style={styles.refInfo}>
-              <Text style={styles.refLabel}>Target Pose & Framing</Text>
-              <Text style={styles.refSummary} numberOfLines={2}>
-                {String(poseSummary)}
-              </Text>
+            <View style={styles.refHeaderRow}>
+              <Image
+                source={{ uri: selectedCard.reference_image_path }}
+                style={styles.refThumb}
+                contentFit="cover"
+              />
+              <View style={styles.refInfo}>
+                <Text style={styles.refLabel}>RECREATING</Text>
+                <Text style={styles.refTitleText} numberOfLines={1}>
+                  {selectedCard.title}
+                </Text>
+              </View>
+              <Pressable
+                onPress={() => setRefOverlayExpanded((prev) => !prev)}
+                hitSlop={8}
+                style={styles.refClearBtn}
+              >
+                <Ionicons
+                  name={refOverlayExpanded ? 'chevron-up' : 'chevron-down'}
+                  size={18}
+                  color="#94A3B8"
+                />
+              </Pressable>
             </View>
-            <Pressable
-              onPress={() => setSelectedCard(null)}
-              hitSlop={8}
-              style={styles.refClearBtn}
-            >
-              <Ionicons name="close" size={16} color="#94A3B8" />
-            </Pressable>
+
+            {refOverlayExpanded ? (
+              <View style={styles.refChecklistWrap}>
+                {selectedCard.pose_details?.stance ? (
+                  <Text style={styles.refChecklistItem} numberOfLines={1}>
+                    • Pose: {String(selectedCard.pose_details.stance)}
+                  </Text>
+                ) : null}
+                {selectedCard.pose_details?.head_angle ? (
+                  <Text style={styles.refChecklistItem} numberOfLines={1}>
+                    • Head: {String(selectedCard.pose_details.head_angle)}
+                  </Text>
+                ) : null}
+                {selectedCard.pose_details?.framing ? (
+                  <Text style={styles.refChecklistItem} numberOfLines={1}>
+                    • Framing: {String(selectedCard.pose_details.framing)}
+                  </Text>
+                ) : null}
+                {selectedCard.lighting_details?.key_light ? (
+                  <Text style={styles.refChecklistItem} numberOfLines={1}>
+                    • Light: {String(selectedCard.lighting_details.key_light)}
+                  </Text>
+                ) : null}
+                <Pressable
+                  onPress={() => {
+                    setSelectedCard(null);
+                    setActiveReferenceCard(null);
+                    setGuidance(null);
+                  }}
+                  style={styles.clearRefBtn}
+                >
+                  <Ionicons name="close-circle-outline" size={14} color="#FCA5A5" />
+                  <Text style={styles.clearRefText}>Clear Reference</Text>
+                </Pressable>
+              </View>
+            ) : null}
           </View>
         ) : null}
 
@@ -512,11 +589,19 @@ export default function LiveCameraScreen() {
         {guidance ? (
           <View style={[styles.hudBanner, { borderColor: statusColor }]}>
             <View style={styles.hudHeader}>
-              <View style={[styles.statusBadge, { backgroundColor: statusColor }]}>
-                <Text style={styles.statusBadgeText}>
-                  {guidance.status.replace('_', ' ').toUpperCase()} •{' '}
-                  {guidance.priority.toUpperCase()}
-                </Text>
+              <View style={styles.hudBadgesRow}>
+                {selectedCard ? (
+                  <View style={styles.recreatingBadge}>
+                    <Text style={styles.recreatingBadgeText} numberOfLines={1}>
+                      RECREATING: {selectedCard.title}
+                    </Text>
+                  </View>
+                ) : null}
+                <View style={[styles.statusBadge, { backgroundColor: statusColor }]}>
+                  <Text style={styles.statusBadgeText}>
+                    {guidance.status.replace('_', ' ').toUpperCase()}
+                  </Text>
+                </View>
               </View>
               {analyzingFrame ? (
                 <ActivityIndicator size="small" color="#F5A623" />
@@ -608,6 +693,7 @@ export default function LiveCameraScreen() {
               ]}
               onPress={() => {
                 setSelectedCard(null);
+                setActiveReferenceCard(null);
                 setPickerVisible(false);
               }}
             >
@@ -630,6 +716,7 @@ export default function LiveCameraScreen() {
                     ]}
                     onPress={() => {
                       setSelectedCard(item);
+                      setActiveReferenceCard(item);
                       setPickerVisible(false);
                     }}
                   >
@@ -778,18 +865,21 @@ const styles = StyleSheet.create({
     borderColor: '#F5A623',
   },
   refCardFloat: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    backgroundColor: 'rgba(11, 12, 16, 0.82)',
+    backgroundColor: 'rgba(11, 12, 16, 0.86)',
     borderWidth: 1,
     borderColor: '#232634',
     borderRadius: 14,
-    padding: 8,
+    padding: 10,
+    gap: 8,
+  },
+  refHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
   },
   refThumb: {
-    width: 48,
-    height: 58,
+    width: 44,
+    height: 52,
     borderRadius: 8,
     backgroundColor: '#1C202B',
   },
@@ -799,14 +889,40 @@ const styles = StyleSheet.create({
   },
   refLabel: {
     color: '#F5A623',
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.6,
+  },
+  refTitleText: {
+    color: '#F8FAFC',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  refChecklistWrap: {
+    gap: 4,
+    paddingTop: 6,
+    borderTopWidth: 1,
+    borderTopColor: '#232634',
+  },
+  refChecklistItem: {
+    color: '#CBD5E1',
+    fontSize: 12,
+  },
+  clearRefBtn: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    marginTop: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+    backgroundColor: 'rgba(239, 68, 68, 0.14)',
+  },
+  clearRefText: {
+    color: '#FCA5A5',
     fontSize: 11,
     fontWeight: '700',
-    textTransform: 'uppercase',
-  },
-  refSummary: {
-    color: '#E2E8F0',
-    fontSize: 12,
-    lineHeight: 16,
   },
   refClearBtn: {
     padding: 4,
@@ -822,6 +938,29 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
+  },
+  hudBadgesRow: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  recreatingBadge: {
+    backgroundColor: 'rgba(245, 166, 35, 0.18)',
+    borderWidth: 1,
+    borderColor: '#F5A623',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+    maxWidth: '72%',
+  },
+  recreatingBadgeText: {
+    color: '#F5A623',
+    fontSize: 10,
+    fontWeight: '800',
+    letterSpacing: 0.4,
   },
   statusBadge: {
     paddingHorizontal: 8,

@@ -345,9 +345,43 @@ export async function refinePhoto(params: {
   });
 }
 
+export interface ReferenceCardPayload {
+  title: string;
+  reference_image_url?: string | null;
+  pose_details?: string | null;
+  lighting_details?: string | null;
+  camera_settings?: string | null;
+  ai_instructions?: string | null;
+}
+
+function summarizeRecord(value: unknown): string | undefined {
+  if (!value) return undefined;
+  if (typeof value === 'string') return value;
+  if (Array.isArray(value)) return value.map(String).join(' • ');
+  if (typeof value === 'object') {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([, v]) => v !== null && v !== undefined && String(v).trim() !== '')
+      .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(', ') : String(v)}`);
+    return entries.length > 0 ? entries.join('; ') : undefined;
+  }
+  return String(value);
+}
+
+export function buildReferenceCardPayload(card: PictureCard): ReferenceCardPayload {
+  return {
+    title: card.title,
+    reference_image_url: card.reference_image_path,
+    pose_details: summarizeRecord(card.pose_details),
+    lighting_details: summarizeRecord(card.lighting_details),
+    camera_settings: summarizeRecord(card.camera_settings),
+    ai_instructions: summarizeRecord(card.ai_instructions),
+  };
+}
+
 export async function guideLiveFrame(params: {
   frameBase64: string;
   cardId?: string;
+  referenceCard?: ReferenceCardPayload;
   previousInstructions?: string[];
 }): Promise<LiveGuidanceResponse> {
   return apiFetch<LiveGuidanceResponse>('/guide-live-frame', {
@@ -355,6 +389,7 @@ export async function guideLiveFrame(params: {
     body: JSON.stringify({
       frame_base64: params.frameBase64,
       card_id: params.cardId,
+      reference_card: params.referenceCard,
       previous_instructions: params.previousInstructions ?? [],
     }),
   });

@@ -216,7 +216,17 @@ class RefinePhotoAPIResponse(BaseModel):
     refinement: RefinedPhotoResponse
 
 
+class ReferenceCardContext(BaseModel):
+    title: str
+    reference_image_url: str | None = None
+    pose_details: str | None = None
+    lighting_details: str | None = None
+    camera_settings: str | None = None
+    ai_instructions: str | None = None
+
+
 class GuideLiveFrameRequest(BaseModel):
     frame_base64: str
     card_id: str | None = None
+    reference_card: ReferenceCardContext | None = None
     previous_instructions: list[str] = Field(default_factory=list)

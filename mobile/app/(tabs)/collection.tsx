@@ -18,6 +18,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { PictureCard } from '@/components/PictureCard';
 import { SendToContactModal } from '@/components/SendToContactModal';
 import { API_BASE_URL, fetchCollection, fetchReceivedCards } from '@/services/api';
+import { setActiveReferenceCard } from '@/services/liveReferenceStore';
 import { supabase } from '@/services/supabase';
 import type { PictureCard as PictureCardType, SharedCardItem } from '@/types/pictureCard';
 
@@ -223,12 +224,13 @@ export default function CollectionScreen() {
                 <View style={styles.cardActions}>
                   <Pressable
                     style={({ pressed }) => [styles.actionBtnPrimary, pressed && styles.pressed]}
-                    onPress={() =>
+                    onPress={() => {
+                      setActiveReferenceCard(item);
                       router.push({
                         pathname: '/(tabs)/live',
                         params: { cardId: item.id },
-                      })
-                    }
+                      });
+                    }}
                   >
                     <Ionicons name="camera" size={16} color="#0B0C10" />
                     <Text style={styles.actionBtnPrimaryText}>Open in Live Camera</Text>

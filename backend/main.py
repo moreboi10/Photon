@@ -925,21 +925,32 @@ def refine_photo_endpoint(payload: RefinePhotoRequest) -> RefinePhotoAPIResponse
 def guide_live_frame_endpoint(payload: GuideLiveFrameRequest) -> LiveGuidanceResponse:
     """Return a concise 1-sentence coaching instruction for a live camera frame."""
     frame_bytes = _decode_base64_image(payload.frame_base64)
-    reference_card: dict[str, Any] | None = None
+    reference_card: dict[str, Any] | None = (
+        payload.reference_card.model_dump() if payload.reference_card else None
+    )
 
-    if payload.card_id and supabase is not None:
+    if reference_card is None and payload.card_id and supabase is not None:
         try:
             resp = (
                 supabase.table("picture_cards")
                 .select(
-                    "title, category, pose_details, camera_settings, lighting_details, style_details, ai_instructions"
+                    "title, reference_image_path, pose_details, camera_settings, lighting_details, ai_instructions"
                 )
                 .eq("id", payload.card_id)
                 .limit(1)
                 .execute()
             )
             if resp.data:
-                reference_card = resp.data[0]
+                row = resp.data[0]
+                hydrated = _hydrate_card(supabase, row)
+                reference_card = {
+                    "title": hydrated.get("title", "Reference Card"),
+                    "reference_image_url": hydrated.get("reference_image_path"),
+                    "pose_details": json.dumps(hydrated.get("pose_details") or {}),
+                    "lighting_details": json.dumps(hydrated.get("lighting_details") or {}),
+                    "camera_settings": json.dumps(hydrated.get("camera_settings") or {}),
+                    "ai_instructions": json.dumps(hydrated.get("ai_instructions") or {}),
+                }
         except Exception as exc:
             logger.warning("Could not load reference card %s: %s", payload.card_id, exc)
 

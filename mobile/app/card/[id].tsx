@@ -15,6 +15,7 @@ import {
 
 import { SendToContactModal } from '@/components/SendToContactModal';
 import { API_BASE_URL, fetchCardById, saveCardToCollection } from '@/services/api';
+import { setActiveReferenceCard } from '@/services/liveReferenceStore';
 import type { PictureCard } from '@/types/pictureCard';
 
 function formatLabel(key: string): string {
@@ -163,12 +164,13 @@ export default function CardDetailScreen() {
       <View style={styles.actionsBlock}>
         <Pressable
           style={({ pressed }) => [styles.primaryBtn, pressed && styles.pressed]}
-          onPress={() =>
+          onPress={() => {
+            setActiveReferenceCard(card);
             router.push({
               pathname: '/(tabs)/live',
               params: { cardId: card.id },
-            })
-          }
+            });
+          }}
         >
           <Ionicons name="camera" size={18} color="#0B0C10" />
           <Text style={styles.primaryBtnText}>Use in Live Camera</Text>
